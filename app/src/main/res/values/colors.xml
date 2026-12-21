@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="serena_midnight">#FF091017</color>
+    <color name="serena_surface">#FF111B24</color>
+    <color name="serena_sage">#FF68C1CB</color>
+    <color name="serena_amber">#FFE6C99B</color>
+    <color name="serena_dawn">#FFF2F5F7</color>
+</resources>

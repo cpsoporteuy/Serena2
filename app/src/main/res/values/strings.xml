@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Serena</string>
+    <string name="nav_scenes">Escenas</string>
+    <string name="nav_sounds">Sonidos</string>
+    <string name="nav_favorites">Favoritos</string>
+    <string name="nav_settings">Config</string>
+    <string name="notification_channel_name">Reproducción de Serena</string>
+    <string name="notification_channel_desc">Controles para escuchar sonidos de la naturaleza en segundo plano y con la pantalla apagada.</string>
+    <string name="notification_action_prev">Anterior</string>
+    <string name="notification_action_next">Siguiente</string>
+    <string name="notification_action_play">Reproducir</string>
+    <string name="notification_action_pause">Pausar</string>
+    <string name="notification_action_stop">Detener</string>
+    <string name="notification_playing_default">Mezcla relajante activa</string>
+    <string name="notification_paused_default">En pausa</string>
+    <string name="notification_timer_remaining">Se apaga en %1$s</string>
+    <string name="cd_play_pause">Reproducir o pausar sonido</string>
+    <string name="cd_timer_button">Abrir temporizador de sueño</string>
+    <string name="cd_toggle_favorite">Guardar o quitar de favoritos</string>
+    <string name="cd_clear_mix">Limpiar mezcla actual</string>
+    <string name="cd_save_scene">Guardar mezcla como escena</string>
+    <string name="cd_delete_scene">Eliminar escena personalizada</string>
+    <string name="cd_edit_scene">Personalizar escena en el mezclador</string>
+    <string name="cd_close">Cerrar</string>
+    <string name="cd_mute_toggle">Silenciar o activar volumen maestro</string>
+</resources>

@@ -1,0 +1,214 @@
+package com.example.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.model.LayerCodec
+import com.example.model.SceneCategory
+import com.example.model.SleepScene
+import com.example.model.SoundCatalog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+@Entity(tableName = "sleep_scenes")
+data class SceneEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+  val sceneKey: String,
+  val name: String,
+  val subtitle: String,
+  val description: String,
+  val categoryId: String,
+  val artworkKey: String,
+  val layersEncoded: String,
+  val isFavorite: Boolean,
+  val isPreset: Boolean,
+  val createdAt: Long,
+) {
+  fun toDomain(): SleepScene = SleepScene(
+    id = id,
+    sceneKey = sceneKey,
+    name = name,
+    subtitle = subtitle,
+    description = description,
+    category = SceneCategory.fromId(categoryId),
+    artworkKey = artworkKey,
+    layers = LayerCodec.decode(layersEncoded),
+    isFavorite = isFavorite,
+    isPreset = isPreset,
+    createdAt = createdAt,
+  )
+
+  companion object {
+    fun fromDomain(scene: SleepScene): SceneEntity = SceneEntity(
+      id = scene.id,
+      sceneKey = scene.sceneKey,
+      name = scene.name,
+      subtitle = scene.subtitle,
+      description = scene.description,
+      categoryId = scene.category.id,
+      artworkKey = scene.artworkKey,
+      layersEncoded = LayerCodec.encode(scene.layers),
+      isFavorite = scene.isFavorite,
+      isPreset = scene.isPreset,
+      createdAt = scene.createdAt,
+    )
+  }
+}
+
+@Dao
+interface SceneDao {
+  @Query("SELECT * FROM sleep_scenes ORDER BY isPreset DESC, createdAt DESC")
+  fun observeAllScenes(): Flow<List<SceneEntity>>
+
+  @Query("SELECT * FROM sleep_scenes WHERE isFavorite = 1 ORDER BY isPreset DESC, createdAt DESC")
+  fun observeFavoriteScenes(): Flow<List<SceneEntity>>
+
+  @Query("SELECT * FROM sleep_scenes")
+  suspend fun getAllOnce(): List<SceneEntity>
+
+  @Query("SELECT sceneKey FROM sleep_scenes")
+  suspend fun getAllSceneKeys(): List<String>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertScene(scene: SceneEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(scenes: List<SceneEntity>)
+
+  @Update
+  suspend fun updateScene(scene: SceneEntity)
+
+  @Query("UPDATE sleep_scenes SET isFavorite = :favorite WHERE id = :sceneId")
+  suspend fun setFavorite(sceneId: Long, favorite: Boolean)
+
+  @Query("UPDATE sleep_scenes SET isFavorite = :favorite WHERE sceneKey = :sceneKey")
+  suspend fun setFavoriteByKey(sceneKey: String, favorite: Boolean)
+
+  @Query("DELETE FROM sleep_scenes WHERE id = :sceneId AND isPreset = 0")
+  suspend fun deleteCustomScene(sceneId: Long)
+
+  @Query("DELETE FROM sleep_scenes WHERE isPreset = 0")
+  suspend fun deleteAllCustomScenes()
+}
+
+@Database(entities = [SceneEntity::class], version = 2, exportSchema = false)
+abstract class SerenaDatabase : RoomDatabase() {
+  abstract fun sceneDao(): SceneDao
+
+  companion object {
+    @Volatile private var instance: SerenaDatabase? = null
+
+    fun getInstance(context: Context): SerenaDatabase {
+      return instance ?: synchronized(this) {
+        instance ?: buildDatabase(context.applicationContext).also { instance = it }
+      }
+    }
+
+    private fun buildDatabase(context: Context): SerenaDatabase {
+      return Room.databaseBuilder(context, SerenaDatabase::class.java, "serena_sleep.db")
+        .fallbackToDestructiveMigration(dropAllTables = true)
+        .addCallback(object : Callback() {
+          override fun onCreate(db: SupportSQLiteDatabase) {
+            super.onCreate(db)
+            CoroutineScope(Dispatchers.IO).launch {
+              val base = System.currentTimeMillis()
+              getInstance(context).sceneDao().insertAll(
+                SoundCatalog.presetScenes.mapIndexed { idx, scene ->
+                  SceneEntity.fromDomain(scene.copy(createdAt = base - idx * 1000L))
+                }
+              )
+            }
+          }
+        })
+        .build()
+    }
+  }
+}
+
+class SceneRepository(private val sceneDao: SceneDao) {
+  val allScenes: Flow<List<SleepScene>> = sceneDao.observeAllScenes().map { list ->
+    list.map { it.toDomain() }
+  }
+
+  val favoriteScenes: Flow<List<SleepScene>> = sceneDao.observeFavoriteScenes().map { list ->
+    list.map { it.toDomain() }
+  }
+
+  suspend fun getAllOnce(): List<SleepScene> = sceneDao.getAllOnce().map { it.toDomain() }
+
+  suspend fun ensureSeeded() {
+    val existingKeys = sceneDao.getAllSceneKeys().toSet()
+    val missing = SoundCatalog.presetScenes.filter { it.sceneKey !in existingKeys }
+    if (missing.isNotEmpty()) {
+      val baseTime = System.currentTimeMillis()
+      sceneDao.insertAll(
+        missing.mapIndexed { idx, scene ->
+          SceneEntity.fromDomain(scene.copy(createdAt = baseTime - idx * 1000L))
+        }
+      )
+    }
+  }
+
+  suspend fun saveCustomScene(
+    name: String,
+    subtitle: String,
+    artworkKey: String,
+    layers: Map<String, Float>,
+    isFavorite: Boolean = true,
+  ): SleepScene {
+    val scene = SleepScene(
+      sceneKey = "custom-${UUID.randomUUID()}",
+      name = name.trim(),
+      subtitle = subtitle.trim().ifEmpty { "Mezcla personalizada" },
+      description = "Escena creada a partir de tu mezcla personalizada de sonidos naturales.",
+      category = SceneCategory.PERSONALIZADA,
+      artworkKey = artworkKey,
+      layers = layers,
+      isFavorite = isFavorite,
+      isPreset = false,
+      createdAt = System.currentTimeMillis(),
+    )
+    val id = sceneDao.insertScene(SceneEntity.fromDomain(scene))
+    return scene.copy(id = id)
+  }
+
+  suspend fun updateScene(scene: SleepScene) {
+    sceneDao.updateScene(SceneEntity.fromDomain(scene))
+  }
+
+  suspend fun toggleFavorite(sceneId: Long, currentlyFavorite: Boolean) {
+    sceneDao.setFavorite(sceneId, !currentlyFavorite)
+  }
+
+  suspend fun deleteCustomScene(sceneId: Long) {
+    sceneDao.deleteCustomScene(sceneId)
+  }
+
+  suspend fun restoreBackup(favoriteKeys: List<String>, customScenes: List<SleepScene>) {
+    ensureSeeded()
+    sceneDao.deleteAllCustomScenes()
+    if (customScenes.isNotEmpty()) {
+      sceneDao.insertAll(customScenes.map { SceneEntity.fromDomain(it.copy(id = 0L, isPreset = false)) })
+    }
+    val favSet = favoriteKeys.toSet()
+    sceneDao.getAllOnce().forEach { entity ->
+      val shouldFav = entity.sceneKey in favSet
+      if (entity.isFavorite != shouldFav) {
+        sceneDao.setFavoriteByKey(entity.sceneKey, shouldFav)
+      }
+    }
+  }
+}

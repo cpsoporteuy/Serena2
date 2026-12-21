@@ -1,0 +1,6 @@
+{
+  "name": "Serena",
+  "description": "App para dormir con sonidos de la naturaleza en capas, escenas personalizables, temporizador con desvanecimiento suave, modo oscuro automático y reproducción en segundo plano.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
