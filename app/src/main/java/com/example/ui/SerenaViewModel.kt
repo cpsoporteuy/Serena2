@@ -382,7 +382,7 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
 
   fun toggleFavorite(scene: SleepScene) {
     viewModelScope.launch {
-      sceneRepository.toggleFavorite(scene.id, scene.isFavorite)
+      sceneRepository.toggleFavoriteByKey(scene.sceneKey, scene.isFavorite)
       showMessage(if (!scene.isFavorite) "Añadida a favoritos" else "Quitada de favoritos")
     }
   }

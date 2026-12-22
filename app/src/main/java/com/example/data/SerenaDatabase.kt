@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -11,19 +12,22 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.LayerCodec
 import com.example.model.SceneCategory
 import com.example.model.SleepScene
 import com.example.model.SoundCatalog
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
-@Entity(tableName = "sleep_scenes")
+@Entity(
+  tableName = "sleep_scenes",
+  indices = [Index(value = ["sceneKey"], unique = true)],
+)
 data class SceneEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0L,
   val sceneKey: String,
@@ -85,6 +89,9 @@ interface SceneDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertScene(scene: SceneEntity): Long
 
+  @Insert(onConflict = OnConflictStrategy.IGNORE)
+  suspend fun insertMissing(scenes: List<SceneEntity>)
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertAll(scenes: List<SceneEntity>)
 
@@ -97,6 +104,9 @@ interface SceneDao {
   @Query("UPDATE sleep_scenes SET isFavorite = :favorite WHERE sceneKey = :sceneKey")
   suspend fun setFavoriteByKey(sceneKey: String, favorite: Boolean)
 
+  @Query("DELETE FROM sleep_scenes WHERE id = :sceneId")
+  suspend fun deleteById(sceneId: Long)
+
   @Query("DELETE FROM sleep_scenes WHERE id = :sceneId AND isPreset = 0")
   suspend fun deleteCustomScene(sceneId: Long)
 
@@ -104,12 +114,42 @@ interface SceneDao {
   suspend fun deleteAllCustomScenes()
 }
 
-@Database(entities = [SceneEntity::class], version = 2, exportSchema = false)
+@Database(entities = [SceneEntity::class], version = 3, exportSchema = false)
 abstract class SerenaDatabase : RoomDatabase() {
   abstract fun sceneDao(): SceneDao
 
   companion object {
     @Volatile private var instance: SerenaDatabase? = null
+
+    /**
+     * Removes any duplicate rows created by the earlier onCreate/ensureSeeded race
+     * (preserving favorite rows and custom scenes) and adds a unique index on sceneKey.
+     */
+    private val MIGRATION_2_3 = object : Migration(2, 3) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        // Keep the best row per sceneKey: favorited first, then lowest id.
+        db.execSQL(
+          """
+          UPDATE sleep_scenes
+          SET isFavorite = 1
+          WHERE sceneKey IN (
+            SELECT DISTINCT sceneKey FROM sleep_scenes WHERE isFavorite = 1
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          """
+          DELETE FROM sleep_scenes
+          WHERE id NOT IN (
+            SELECT MIN(id) FROM sleep_scenes GROUP BY sceneKey
+          )
+          """.trimIndent()
+        )
+        db.execSQL(
+          "CREATE UNIQUE INDEX IF NOT EXISTS index_sleep_scenes_sceneKey ON sleep_scenes(sceneKey)"
+        )
+      }
+    }
 
     fun getInstance(context: Context): SerenaDatabase {
       return instance ?: synchronized(this) {
@@ -119,46 +159,55 @@ abstract class SerenaDatabase : RoomDatabase() {
 
     private fun buildDatabase(context: Context): SerenaDatabase {
       return Room.databaseBuilder(context, SerenaDatabase::class.java, "serena_sleep.db")
+        .addMigrations(MIGRATION_2_3)
         .fallbackToDestructiveMigration(dropAllTables = true)
-        .addCallback(object : Callback() {
-          override fun onCreate(db: SupportSQLiteDatabase) {
-            super.onCreate(db)
-            CoroutineScope(Dispatchers.IO).launch {
-              val base = System.currentTimeMillis()
-              getInstance(context).sceneDao().insertAll(
-                SoundCatalog.presetScenes.mapIndexed { idx, scene ->
-                  SceneEntity.fromDomain(scene.copy(createdAt = base - idx * 1000L))
-                }
-              )
-            }
-          }
-        })
         .build()
     }
   }
 }
 
 class SceneRepository(private val sceneDao: SceneDao) {
+  private val seedMutex = Mutex()
+
   val allScenes: Flow<List<SleepScene>> = sceneDao.observeAllScenes().map { list ->
-    list.map { it.toDomain() }
+    list.distinctBy { it.sceneKey }.map { it.toDomain() }
   }
 
   val favoriteScenes: Flow<List<SleepScene>> = sceneDao.observeFavoriteScenes().map { list ->
-    list.map { it.toDomain() }
+    list.distinctBy { it.sceneKey }.map { it.toDomain() }
   }
 
-  suspend fun getAllOnce(): List<SleepScene> = sceneDao.getAllOnce().map { it.toDomain() }
+  suspend fun getAllOnce(): List<SleepScene> =
+    sceneDao.getAllOnce().distinctBy { it.sceneKey }.map { it.toDomain() }
 
   suspend fun ensureSeeded() {
-    val existingKeys = sceneDao.getAllSceneKeys().toSet()
-    val missing = SoundCatalog.presetScenes.filter { it.sceneKey !in existingKeys }
-    if (missing.isNotEmpty()) {
-      val baseTime = System.currentTimeMillis()
-      sceneDao.insertAll(
-        missing.mapIndexed { idx, scene ->
-          SceneEntity.fromDomain(scene.copy(createdAt = baseTime - idx * 1000L))
+    seedMutex.withLock {
+      // Defensive cleanup in case duplicates exist from an earlier install.
+      val existing = sceneDao.getAllOnce()
+      val grouped = existing.groupBy { it.sceneKey }
+      grouped.forEach { (key, rows) ->
+        if (rows.size > 1) {
+          val anyFav = rows.any { it.isFavorite }
+          val keeper = rows.firstOrNull { it.isFavorite } ?: rows.minBy { it.id }
+          if (anyFav && !keeper.isFavorite) {
+            sceneDao.setFavoriteByKey(key, true)
+          }
+          rows.filter { it.id != keeper.id }.forEach { dup ->
+            sceneDao.deleteById(dup.id)
+          }
         }
-      )
+      }
+
+      val existingKeys = grouped.keys
+      val missing = SoundCatalog.presetScenes.filter { it.sceneKey !in existingKeys }
+      if (missing.isNotEmpty()) {
+        val baseTime = System.currentTimeMillis()
+        sceneDao.insertMissing(
+          missing.mapIndexed { idx, scene ->
+            SceneEntity.fromDomain(scene.copy(createdAt = baseTime - idx * 1000L))
+          }
+        )
+      }
     }
   }
 
@@ -189,8 +238,8 @@ class SceneRepository(private val sceneDao: SceneDao) {
     sceneDao.updateScene(SceneEntity.fromDomain(scene))
   }
 
-  suspend fun toggleFavorite(sceneId: Long, currentlyFavorite: Boolean) {
-    sceneDao.setFavorite(sceneId, !currentlyFavorite)
+  suspend fun toggleFavoriteByKey(sceneKey: String, currentlyFavorite: Boolean) {
+    sceneDao.setFavoriteByKey(sceneKey, !currentlyFavorite)
   }
 
   suspend fun deleteCustomScene(sceneId: Long) {
@@ -200,8 +249,12 @@ class SceneRepository(private val sceneDao: SceneDao) {
   suspend fun restoreBackup(favoriteKeys: List<String>, customScenes: List<SleepScene>) {
     ensureSeeded()
     sceneDao.deleteAllCustomScenes()
-    if (customScenes.isNotEmpty()) {
-      sceneDao.insertAll(customScenes.map { SceneEntity.fromDomain(it.copy(id = 0L, isPreset = false)) })
+    val presetKeys = SoundCatalog.presetScenes.map { it.sceneKey }.toSet()
+    val uniqueCustom = customScenes
+      .distinctBy { it.sceneKey }
+      .filter { it.sceneKey !in presetKeys }
+    if (uniqueCustom.isNotEmpty()) {
+      sceneDao.insertMissing(uniqueCustom.map { SceneEntity.fromDomain(it.copy(id = 0L, isPreset = false)) })
     }
     val favSet = favoriteKeys.toSet()
     sceneDao.getAllOnce().forEach { entity ->

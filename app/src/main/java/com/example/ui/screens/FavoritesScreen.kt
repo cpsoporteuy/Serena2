@@ -117,7 +117,7 @@ fun FavoritesScreen(
         }
       }
     } else {
-      items(favorites, key = { it.id }) { scene ->
+      items(favorites, key = { it.sceneKey }) { scene ->
         val isPlaying = playback.isPlaying && playback.activeSceneKey == scene.sceneKey
         CustomSceneRowCard(
           scene = scene,

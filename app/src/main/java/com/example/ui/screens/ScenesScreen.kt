@@ -227,7 +227,7 @@ fun ScenesScreen(
         }
       }
     } else {
-      items(filteredScenes, key = { it.id }) { scene ->
+      items(filteredScenes, key = { it.sceneKey }) { scene ->
         val isSelected = scene.sceneKey == playback.activeSceneKey
         val playingThis = isSelected && playback.isPlaying
         WebAppSceneCard(
