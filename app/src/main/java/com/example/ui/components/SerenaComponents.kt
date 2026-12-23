@@ -28,8 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.ChildCare
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Thunderstorm
 import androidx.compose.material.icons.outlined.Timer
@@ -125,6 +126,13 @@ fun soundIcon(soundId: String): ImageVector = when (soundId) {
   SoundCatalog.WATERFALL -> Icons.Outlined.Waves
   SoundCatalog.PLAYGROUND -> Icons.Outlined.ChildCare
   SoundCatalog.WIND_CHIMES -> Icons.Outlined.NotificationsActive
+  SoundCatalog.PINE_WIND -> Icons.Outlined.Air
+  SoundCatalog.CLASSIC_NOCTURNE -> Icons.Outlined.MusicNote
+  SoundCatalog.CELTIC_LUTE -> Icons.Outlined.QueueMusic
+  SoundCatalog.VIOLIN -> Icons.Outlined.MusicNote
+  SoundCatalog.HARP -> Icons.Outlined.QueueMusic
+  SoundCatalog.CELLO -> Icons.Outlined.LibraryMusic
+  SoundCatalog.FLUTE -> Icons.Outlined.Audiotrack
   SoundCatalog.STUDY_PIANO -> Icons.Outlined.MusicNote
   SoundCatalog.STUDY_PAD -> Icons.Outlined.LibraryMusic
   else -> Icons.Outlined.GraphicEq
@@ -501,10 +509,13 @@ fun TimerBottomSheet(
 fun SaveSceneDialog(
   editingScene: SleepScene?,
   activeLayerCount: Int,
+  prefillName: String? = null,
   onSave: (name: String, subtitle: String, artworkKey: String, favorite: Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var name by remember(editingScene) { mutableStateOf(editingScene?.name ?: "") }
+  var name by remember(editingScene, prefillName) {
+    mutableStateOf(prefillName ?: editingScene?.name ?: "")
+  }
   var subtitle by remember(editingScene) { mutableStateOf(editingScene?.subtitle ?: "Mezcla personalizada") }
   var selectedArtwork by remember(editingScene) {
     mutableStateOf(editingScene?.artworkKey ?: SoundCatalog.artworkPickerKeys.first())

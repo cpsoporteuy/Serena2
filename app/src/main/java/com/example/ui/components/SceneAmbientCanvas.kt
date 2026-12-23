@@ -45,16 +45,17 @@ fun SceneAmbientCanvas(
   subtle: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
-  val isRain = sceneKey == "cabana-lluvia" || sceneKey == "tormenta-lejana"
-  val isNoctilucas = sceneKey == "noctilucas"
+  val isRain = sceneKey == "cabana-lluvia" || sceneKey == "tormenta-lejana" || sceneKey == "conservatorio-lluvia"
+  val isNoctilucas = sceneKey == "noctilucas" || sceneKey == "orquesta-nocturna"
   val isBeach = sceneKey == "atardecer-playa"
   val isMeadow = sceneKey == "atardecer-campo"
-  val isStream = sceneKey == "arroyo-montana"
+  val isStream = sceneKey == "arroyo-montana" || sceneKey == "claro-arpa"
   val isWaterfall = sceneKey == "cataratas-serenas"
   val isSunny = sceneKey == "manana-pajaros" ||
     sceneKey == "patio-escuela" ||
     sceneKey == "jardin-campanas" ||
-    sceneKey == "estudio-calma"
+    sceneKey == "estudio-calma" ||
+    sceneKey == "canon-nocturno"
 
   val count = when {
     isRain -> 32

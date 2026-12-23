@@ -466,3 +466,510 @@ internal class PlaygroundSynth(private val sr: Int, private val rng: Random) {
     return outL to outR
   }
 }
+
+/**
+ * Warm bowed violin & viola ensemble playing slow legato melodies and soft harmonic thirds/fifths.
+ */
+internal class ViolinStringsSynth(private val sr: Int) {
+  private val twoPiOverSr = (2.0 * PI / sr).toFloat()
+
+  private class BowedVoice(
+    var freq: Float = 440f,
+    var p1: Float = 0f,
+    var p2: Float = 0f,
+    var p3: Float = 0f,
+    var vibPhase: Float = 0f,
+    var age: Int = 0,
+    var total: Int = 1,
+    var peak: Float = 0f,
+    var pan: Float = 0.5f,
+    var lp: Float = 0f,
+    var active: Boolean = false,
+  )
+
+  private val voices = Array(6) { BowedVoice() }
+  private val progression = arrayOf(
+    floatArrayOf(349.23f, 523.25f, 440.00f), // F4 -> C5 -> A4
+    floatArrayOf(293.66f, 440.00f, 392.00f), // D4 -> A4 -> G4
+    floatArrayOf(329.63f, 493.88f, 440.00f), // E4 -> B4 -> A4
+    floatArrayOf(261.63f, 392.00f, 349.23f), // C4 -> G4 -> F4
+  )
+  private val phraseSamples = (sr * 6.4f).toInt()
+  private var phrasePos = 0
+  private var chordIdx = 0
+
+  private fun trigger(freq: Float, durSec: Float, peak: Float, pan: Float) {
+    val v = voices.firstOrNull { !it.active } ?: voices.maxByOrNull { it.age } ?: return
+    v.freq = freq
+    v.p1 = 0f; v.p2 = 0f; v.p3 = 0f
+    v.vibPhase = 0f
+    v.age = 0
+    v.total = (sr * durSec).toInt().coerceAtLeast(1)
+    v.peak = peak
+    v.pan = pan.coerceIn(0.15f, 0.85f)
+    v.lp = 0f
+    v.active = true
+  }
+
+  fun render(): Pair<Float, Float> {
+    val notes = progression[chordIdx % progression.size]
+    if (phrasePos == 0) {
+      trigger(notes[0], 6.0f, 0.14f, 0.34f)
+      trigger(notes[1], 3.4f, 0.11f, 0.64f)
+    }
+    if (phrasePos == (sr * 3.1f).toInt()) {
+      trigger(notes[2], 3.5f, 0.12f, 0.56f)
+    }
+    if (++phrasePos >= phraseSamples) {
+      phrasePos = 0
+      chordIdx++
+    }
+
+    var outL = 0f
+    var outR = 0f
+    for (v in voices) {
+      if (!v.active) continue
+      val t = v.age.toFloat() / v.total
+      val bowEnv = when {
+        t < 0.28f -> sin((t / 0.28f) * (PI.toFloat() * 0.5f))
+        t > 0.68f -> cos(((t - 0.68f) / 0.32f) * (PI.toFloat() * 0.5f))
+        else -> 1f
+      }.coerceIn(0f, 1f)
+
+      v.vibPhase += 4.7f * twoPiOverSr
+      if (v.vibPhase > 6.283185f) v.vibPhase -= 6.283185f
+      val vibDepth = (t * 2.2f).coerceAtMost(1f) * 0.0042f
+      val instFreq = v.freq * (1f + sin(v.vibPhase) * vibDepth)
+      val step = instFreq * twoPiOverSr
+
+      v.p1 += step
+      v.p2 += step * 1.003f
+      v.p3 += step * 0.997f
+      if (v.p1 > 6.283185f) v.p1 -= 6.283185f
+      if (v.p2 > 6.283185f) v.p2 -= 6.283185f
+      if (v.p3 > 6.283185f) v.p3 -= 6.283185f
+
+      // Warm bowed harmonic blend (rich odd/even series smoothed into silky string body)
+      val s1 = sin(v.p1) * 0.56f + sin(v.p1 * 2f) * 0.26f + sin(v.p1 * 3f) * 0.14f + sin(v.p1 * 4f) * 0.05f
+      val s2 = sin(v.p2) * 0.56f + sin(v.p2 * 2f) * 0.24f + sin(v.p2 * 3f) * 0.12f
+      val s3 = sin(v.p3) * 0.54f + sin(v.p3 * 2f) * 0.24f + sin(v.p3 * 3f) * 0.11f
+      val ensemble = (s1 + s2 * 0.72f + s3 * 0.72f) * 0.44f
+
+      v.lp += (ensemble - v.lp) * 0.14f
+      val sample = v.lp * bowEnv * v.peak
+      outL += sample * (1f - v.pan * 0.6f)
+      outR += sample * (0.4f + v.pan * 0.6f)
+      if (++v.age >= v.total) v.active = false
+    }
+    return outL to outR
+  }
+}
+
+/**
+ * Acoustic concert harp playing serene rolling pentatonic arpeggios across the stereo field.
+ */
+internal class HarpSynth(private val sr: Int, private val rng: Random) {
+  private val twoPiOverSr = (2.0 * PI / sr).toFloat()
+
+  private class StringVoice(
+    var freq: Float = 261.63f,
+    var p1: Float = 0f,
+    var p2: Float = 0f,
+    var p3: Float = 0f,
+    var age: Int = 0,
+    var total: Int = 1,
+    var peak: Float = 0f,
+    var pan: Float = 0.5f,
+    var lp: Float = 0f,
+    var active: Boolean = false,
+  )
+
+  private val voices = Array(12) { StringVoice() }
+  private val chords = arrayOf(
+    floatArrayOf(261.63f, 329.63f, 392.00f, 493.88f, 587.33f), // Cmaj9
+    floatArrayOf(220.00f, 261.63f, 329.63f, 392.00f, 493.88f), // Am9
+    floatArrayOf(174.61f, 220.00f, 261.63f, 329.63f, 392.00f), // Fmaj9
+    floatArrayOf(196.00f, 246.94f, 293.66f, 392.00f, 440.00f), // G6
+  )
+  private val pattern = intArrayOf(0, 1, 2, 3, 4, 3, 2, 1)
+  private var stepCooldown = sr / 4
+  private var stepIdx = 0
+  private var chordIdx = 0
+
+  private fun pluck(freq: Float, durSec: Float, peak: Float, pan: Float) {
+    val v = voices.firstOrNull { !it.active } ?: voices.maxByOrNull { it.age } ?: return
+    v.freq = freq
+    v.p1 = 0f; v.p2 = 0f; v.p3 = 0f
+    v.age = 0
+    v.total = (sr * durSec).toInt().coerceAtLeast(1)
+    v.peak = peak
+    v.pan = pan.coerceIn(0.15f, 0.85f)
+    v.lp = 0f
+    v.active = true
+  }
+
+  fun render(): Pair<Float, Float> {
+    if (--stepCooldown <= 0) {
+      val chord = chords[chordIdx % chords.size]
+      val noteIdx = pattern[stepIdx % pattern.size]
+      val freq = chord[noteIdx]
+      val pan = 0.25f + (noteIdx / 4f) * 0.5f
+      val peak = if (stepIdx % 8 == 0) 0.23f else 0.16f + rng.nextFloat() * 0.04f
+      pluck(freq, 3.6f, peak, pan)
+
+      stepIdx++
+      if (stepIdx >= pattern.size) {
+        stepIdx = 0
+        chordIdx++
+        stepCooldown = (sr * 1.15f).toInt()
+      } else {
+        stepCooldown = (sr * (0.36f + rng.nextFloat() * 0.08f)).toInt()
+      }
+    }
+
+    var outL = 0f
+    var outR = 0f
+    for (v in voices) {
+      if (!v.active) continue
+      val t = v.age.toFloat() / v.total
+      val att = (v.age / 240f).coerceAtMost(1f)
+      val e1 = exp(-2.9f * t)
+      val e2 = exp(-6.5f * t) * 0.42f
+      val e3 = exp(-13.0f * t) * 0.16f
+      val step = v.freq * twoPiOverSr
+
+      v.p1 += step; v.p2 += step * 2f; v.p3 += step * 3f
+      if (v.p1 > 6.283185f) v.p1 -= 6.283185f
+      if (v.p2 > 6.283185f) v.p2 -= 6.283185f
+      if (v.p3 > 6.283185f) v.p3 -= 6.283185f
+
+      val raw = sin(v.p1) * e1 + sin(v.p2) * e2 + sin(v.p3) * e3
+      v.lp += (raw - v.lp) * (0.45f - t * 0.28f).coerceIn(0.08f, 0.48f)
+      val sample = v.lp * att * v.peak
+      outL += sample * (1f - v.pan * 0.65f)
+      outR += sample * (0.35f + v.pan * 0.65f)
+      if (++v.age >= v.total) v.active = false
+    }
+    return outL to outR
+  }
+}
+
+/**
+ * Deep velvety solo cello sustaining warm low bass/tenor notes.
+ */
+internal class CelloSynth(private val sr: Int) {
+  private val twoPiOverSr = (2.0 * PI / sr).toFloat()
+  private val notes = floatArrayOf(130.81f, 110.00f, 87.31f, 98.00f) // C3 -> A2 -> F2 -> G2
+  private var noteIdx = 0
+  private var pos = 0
+  private val noteSamples = (sr * 6.4f).toInt()
+  private var p1 = 0f
+  private var p2 = 0f
+  private var vib = 0f
+  private var lp = 0f
+
+  fun render(): Pair<Float, Float> {
+    val freq = notes[noteIdx % notes.size]
+    val t = pos.toFloat() / noteSamples
+    val env = when {
+      t < 0.24f -> sin((t / 0.24f) * (PI.toFloat() * 0.5f))
+      t > 0.72f -> cos(((t - 0.72f) / 0.28f) * (PI.toFloat() * 0.5f))
+      else -> 1f
+    }.coerceIn(0f, 1f)
+
+    vib += 4.1f * twoPiOverSr
+    if (vib > 6.283185f) vib -= 6.283185f
+    val f = freq * (1f + sin(vib) * 0.0036f * (t * 2f).coerceAtMost(1f))
+    val step = f * twoPiOverSr
+
+    p1 += step
+    p2 += step * 1.002f
+    if (p1 > 6.283185f) p1 -= 6.283185f
+    if (p2 > 6.283185f) p2 -= 6.283185f
+
+    val rich1 = sin(p1) * 0.60f + sin(p1 * 2f) * 0.28f + sin(p1 * 3f) * 0.14f + sin(p1 * 4f) * 0.06f
+    val rich2 = sin(p2) * 0.56f + sin(p2 * 2f) * 0.24f + sin(p2 * 3f) * 0.12f
+    lp += ((rich1 + rich2) * 0.5f - lp) * 0.085f
+    val s = lp * env * 0.20f
+
+    if (++pos >= noteSamples) {
+      pos = 0
+      noteIdx++
+    }
+    return (s * 0.94f) to (s * 1.06f)
+  }
+}
+
+/**
+ * Airy peaceful wooden flute phrases with soft breath texture.
+ */
+internal class WoodFluteSynth(private val sr: Int, private val rng: Random) {
+  private val twoPiOverSr = (2.0 * PI / sr).toFloat()
+  private val scale = floatArrayOf(392.00f, 440.00f, 523.25f, 587.33f, 659.25f)
+  private val breathFilter = BiquadFilter()
+  private var cooldown = sr
+  private var active = 0
+  private var total = 1
+  private var baseFreq = 523.25f
+  private var phase = 0f
+  private var vib = 0f
+  private var pan = 0.55f
+
+  fun render(): Pair<Float, Float> {
+    if (active > 0) {
+      val p = 1f - active.toFloat() / total
+      val env = when {
+        p < 0.20f -> sin((p / 0.20f) * (PI.toFloat() * 0.5f))
+        p > 0.72f -> cos(((p - 0.72f) / 0.28f) * (PI.toFloat() * 0.5f))
+        else -> 1f
+      }.coerceIn(0f, 1f)
+      vib += 4.6f * twoPiOverSr
+      if (vib > 6.283185f) vib -= 6.283185f
+      val slide = if (p < 0.08f) 0.97f + (p / 0.08f) * 0.03f else 1f
+      val freq = baseFreq * slide * (1f + sin(vib) * 0.0045f)
+      phase += freq * twoPiOverSr
+      if (phase > 6.283185f) phase -= 6.283185f
+
+      val tone = sin(phase) * 0.78f + sin(phase * 2f) * 0.14f
+      val breath = breathFilter.bandpass(rng.nextFloat() * 2f - 1f, baseFreq * 2.2f, 0.55f, sr) * 0.07f
+      val s = (tone * 0.13f + breath) * env
+      active--
+      return (s * (1f - pan * 0.55f)) to (s * (0.45f + pan * 0.55f))
+    }
+
+    if (--cooldown <= 0) {
+      baseFreq = scale[rng.nextInt(scale.size)]
+      total = (sr * (1.8f + rng.nextFloat() * 1.4f)).toInt()
+      active = total
+      pan = 0.30f + rng.nextFloat() * 0.45f
+      cooldown = if (rng.nextFloat() < 0.45f) (sr * 0.45f).toInt() else (sr * (2.6f + rng.nextFloat() * 3.2f)).toInt()
+    }
+    return 0f to 0f
+  }
+}
+
+/**
+ * Ethereal whistling breeze drifting softly through pine needles (resonant drifting harmonics + airy rustle).
+ */
+internal class PineWindSynth(private val sr: Int, private val rng: Random) {
+  private val pinkL = PinkFilter()
+  private val pinkR = PinkFilter()
+  private val whistle1L = BiquadFilter()
+  private val whistle2L = BiquadFilter()
+  private val whistle1R = BiquadFilter()
+  private val whistle2R = BiquadFilter()
+  private val airBpL = BiquadFilter()
+  private val airBpR = BiquadFilter()
+  private var ph1 = 0.0
+  private var ph2 = 1.7
+  private var gustPh = 0.4
+
+  fun render(): Pair<Float, Float> {
+    ph1 += (2.0 * PI * 0.055) / sr
+    ph2 += (2.0 * PI * 0.038) / sr
+    gustPh += (2.0 * PI * 0.095) / sr
+
+    val gustL = (0.48f + 0.34f * sin(gustPh).toFloat() + 0.18f * sin(ph2 * 1.9).toFloat()).coerceIn(0.18f, 1.0f)
+    val gustR = (0.48f + 0.34f * sin(gustPh + 1.15).toFloat() + 0.18f * cos(ph1 * 1.7).toFloat()).coerceIn(0.18f, 1.0f)
+
+    val wL = pinkL.process(rng.nextFloat() * 2f - 1f)
+    val wR = pinkR.process(rng.nextFloat() * 2f - 1f)
+
+    val f1L = 560f + 165f * sin(ph1).toFloat()
+    val f2L = 940f + 220f * cos(ph2).toFloat()
+    val f1R = 620f + 175f * cos(ph1 * 0.92).toFloat()
+    val f2R = 1040f + 240f * sin(ph2 * 1.08).toFloat()
+
+    // Narrow damping creates the soft singing pine-needle whistle; high-mid air keeps it distinctly forest, never sea.
+    val singL = whistle1L.bandpass(wL, f1L, 0.11f, sr) * 0.24f + whistle2L.bandpass(wL, f2L, 0.13f, sr) * 0.16f
+    val singR = whistle1R.bandpass(wR, f1R, 0.11f, sr) * 0.24f + whistle2R.bandpass(wR, f2R, 0.13f, sr) * 0.16f
+    val needlesL = airBpL.bandpass(wL, 1950f + 350f * sin(gustPh).toFloat(), 0.72f, sr) * 0.22f
+    val needlesR = airBpR.bandpass(wR, 2150f + 380f * cos(gustPh).toFloat(), 0.72f, sr) * 0.22f
+
+    return ((singL + needlesL) * gustL) to ((singR + needlesR) * gustR)
+  }
+}
+
+/**
+ * Timeless classical felt-piano progression inspired by public-domain Baroque harmonies
+ * (Canon in D & Prelude in C arpeggio motifs).
+ */
+internal class ClassicNocturneSynth(private val sr: Int) {
+  private val twoPiOverSr = (2.0 * PI / sr).toFloat()
+
+  private class Voice(
+    var freq: Float = 261.63f,
+    var p1: Float = 0f,
+    var p2: Float = 0f,
+    var p3: Float = 0f,
+    var age: Int = 0,
+    var total: Int = 1,
+    var peak: Float = 0f,
+    var pan: Float = 0.5f,
+    var lp: Float = 0f,
+    var active: Boolean = false,
+  )
+
+  private val voices = Array(10) { Voice() }
+  // Public-domain Canon-inspired harmonic progression: D - A - Bm - F#m - G - D - G - A
+  private val bars = arrayOf(
+    floatArrayOf(146.83f, 220.00f, 293.66f, 369.99f, 440.00f), // D
+    floatArrayOf(110.00f, 164.81f, 220.00f, 277.18f, 329.63f), // A
+    floatArrayOf(123.47f, 185.00f, 246.94f, 293.66f, 369.99f), // Bm
+    floatArrayOf(92.50f, 185.00f, 220.00f, 277.18f, 369.99f),  // F#m
+    floatArrayOf(98.00f, 146.83f, 196.00f, 246.94f, 293.66f),  // G
+    floatArrayOf(146.83f, 220.00f, 293.66f, 369.99f, 587.33f), // D
+    floatArrayOf(98.00f, 146.83f, 196.00f, 293.66f, 392.00f),  // G
+    floatArrayOf(110.00f, 164.81f, 220.00f, 277.18f, 440.00f), // A
+  )
+  private val pattern = intArrayOf(0, 1, 2, 3, 4, 3, 2, 1)
+  private val barSamples = (sr * 4.4f).toInt()
+  private val stepSamples = barSamples / 8
+  private var barPos = 0
+  private var barIdx = 0
+
+  private fun trigger(freq: Float, durSec: Float, peak: Float, pan: Float) {
+    val v = voices.firstOrNull { !it.active } ?: voices.maxByOrNull { it.age } ?: return
+    v.freq = freq
+    v.p1 = 0f; v.p2 = 0f; v.p3 = 0f
+    v.age = 0
+    v.total = (sr * durSec).toInt().coerceAtLeast(1)
+    v.peak = peak
+    v.pan = pan.coerceIn(0.15f, 0.85f)
+    v.lp = 0f
+    v.active = true
+  }
+
+  fun render(): Pair<Float, Float> {
+    if (barPos % stepSamples == 0) {
+      val step = barPos / stepSamples
+      if (step < pattern.size) {
+        val bar = bars[barIdx % bars.size]
+        val noteIdx = pattern[step]
+        val peak = when (step) {
+          0 -> 0.24f
+          4 -> 0.19f
+          else -> 0.135f
+        }
+        val dur = if (step == 0) 4.2f else 2.7f
+        trigger(bar[noteIdx], dur, peak, 0.24f + noteIdx * 0.13f)
+      }
+    }
+    if (++barPos >= barSamples) {
+      barPos = 0
+      barIdx++
+    }
+
+    var outL = 0f
+    var outR = 0f
+    for (v in voices) {
+      if (!v.active) continue
+      val t = v.age.toFloat() / v.total
+      val env = if (v.age < 700) v.age / 700f else exp(-3.1f * (t - 700f / v.total))
+      val f = v.freq * twoPiOverSr
+      v.p1 += f; v.p2 += f * 2f; v.p3 += f * 3.0015f
+      if (v.p1 > 6.283185f) v.p1 -= 6.283185f
+      if (v.p2 > 6.283185f) v.p2 -= 6.283185f
+      if (v.p3 > 6.283185f) v.p3 -= 6.283185f
+
+      val raw = sin(v.p1) * 0.72f + sin(v.p2) * 0.21f + sin(v.p3) * 0.06f
+      v.lp += (raw - v.lp) * (0.34f - t * 0.24f).coerceIn(0.06f, 0.36f)
+      val sample = v.lp * env * v.peak
+      outL += sample * (1f - v.pan * 0.62f)
+      outR += sample * (0.38f + v.pan * 0.62f)
+      if (++v.age >= v.total) v.active = false
+    }
+    return outL to outR
+  }
+}
+
+/**
+ * Gentle acoustic lute / folk guitar playing peaceful traditional Dorian/Aeolian progressions
+ * (public-domain inspired lullaby mood: Am - G - F - Em - C - G - Am).
+ */
+internal class CelticLuteSynth(private val sr: Int, private val rng: Random) {
+  private val twoPiOverSr = (2.0 * PI / sr).toFloat()
+
+  private class PluckVoice(
+    var freq: Float = 220f,
+    var p1: Float = 0f,
+    var p2: Float = 0f,
+    var p3: Float = 0f,
+    var age: Int = 0,
+    var total: Int = 1,
+    var peak: Float = 0f,
+    var pan: Float = 0.5f,
+    var lp: Float = 0f,
+    var active: Boolean = false,
+  )
+
+  private val voices = Array(10) { PluckVoice() }
+  private val chords = arrayOf(
+    floatArrayOf(220.00f, 261.63f, 329.63f, 440.00f), // Am
+    floatArrayOf(196.00f, 246.94f, 293.66f, 392.00f), // G
+    floatArrayOf(174.61f, 220.00f, 261.63f, 349.23f), // F
+    floatArrayOf(164.81f, 196.00f, 246.94f, 329.63f), // Em
+    floatArrayOf(130.81f, 196.00f, 261.63f, 329.63f), // C
+    floatArrayOf(196.00f, 246.94f, 293.66f, 392.00f), // G
+    floatArrayOf(220.00f, 261.63f, 329.63f, 440.00f), // Am
+    floatArrayOf(164.81f, 220.00f, 261.63f, 329.63f), // Am/E
+  )
+  private val pickPattern = intArrayOf(0, 2, 1, 3, 2, 1)
+  private var cooldown = sr / 3
+  private var stepIdx = 0
+  private var chordIdx = 0
+
+  private fun pluck(freq: Float, durSec: Float, peak: Float, pan: Float) {
+    val v = voices.firstOrNull { !it.active } ?: voices.maxByOrNull { it.age } ?: return
+    v.freq = freq
+    v.p1 = 0f; v.p2 = 0f; v.p3 = 0f
+    v.age = 0
+    v.total = (sr * durSec).toInt().coerceAtLeast(1)
+    v.peak = peak
+    v.pan = pan.coerceIn(0.2f, 0.8f)
+    v.lp = 0f
+    v.active = true
+  }
+
+  fun render(): Pair<Float, Float> {
+    if (--cooldown <= 0) {
+      val chord = chords[chordIdx % chords.size]
+      val noteIdx = pickPattern[stepIdx % pickPattern.size]
+      val peak = if (stepIdx == 0) 0.23f else 0.145f + rng.nextFloat() * 0.03f
+      val dur = if (stepIdx == 0) 3.4f else 2.2f
+      pluck(chord[noteIdx], dur, peak, 0.28f + noteIdx * 0.15f)
+      stepIdx++
+      if (stepIdx >= pickPattern.size) {
+        stepIdx = 0
+        chordIdx++
+        cooldown = (sr * 0.92f).toInt()
+      } else {
+        cooldown = (sr * (0.48f + rng.nextFloat() * 0.06f)).toInt()
+      }
+    }
+
+    var outL = 0f
+    var outR = 0f
+    for (v in voices) {
+      if (!v.active) continue
+      val t = v.age.toFloat() / v.total
+      val att = (v.age / 280f).coerceAtMost(1f)
+      val e1 = exp(-3.4f * t)
+      val e2 = exp(-7.5f * t) * 0.36f
+      val e3 = exp(-14.0f * t) * 0.12f
+      val f = v.freq * twoPiOverSr
+      v.p1 += f; v.p2 += f * 2f; v.p3 += f * 3f
+      if (v.p1 > 6.283185f) v.p1 -= 6.283185f
+      if (v.p2 > 6.283185f) v.p2 -= 6.283185f
+      if (v.p3 > 6.283185f) v.p3 -= 6.283185f
+
+      val raw = sin(v.p1) * e1 + sin(v.p2) * e2 + sin(v.p3) * e3
+      v.lp += (raw - v.lp) * (0.40f - t * 0.26f).coerceIn(0.08f, 0.42f)
+      val sample = v.lp * att * v.peak
+      outL += sample * (1f - v.pan * 0.6f)
+      outR += sample * (0.4f + v.pan * 0.6f)
+      if (++v.age >= v.total) v.active = false
+    }
+    return outL to outR
+  }
+}

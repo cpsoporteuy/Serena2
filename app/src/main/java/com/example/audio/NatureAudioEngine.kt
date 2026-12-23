@@ -221,10 +221,14 @@ class NatureAudioEngine {
     // Wind, Leaves & Fire
     private val windBpL = BiquadFilter()
     private val windBpR = BiquadFilter()
+    private val windHighL = BiquadFilter()
+    private val windHighR = BiquadFilter()
     private var windPhase = 0.0
-    private var leavesLpL = 0f
-    private var leavesLpR = 0f
+    private var windGust = 0.8
+    private val leavesBpL = BiquadFilter()
+    private val leavesBpR = BiquadFilter()
     private var leavesPhase = 0.0
+    private var leavesRustle = 0.5
     private var fireLpL = 0f
     private var fireLpR = 0f
     private var popEnvL = 0f
@@ -258,6 +262,13 @@ class NatureAudioEngine {
     private var cicadaLfo = 0.0
 
     // Modular synths
+    private val pineWind = PineWindSynth(sr, rng)
+    private val classicNocturne = ClassicNocturneSynth(sr)
+    private val celticLute = CelticLuteSynth(sr, rng)
+    private val violin = ViolinStringsSynth(sr)
+    private val harp = HarpSynth(sr, rng)
+    private val cello = CelloSynth(sr)
+    private val flute = WoodFluteSynth(sr, rng)
     private val piano = StudyPianoSynth(sr)
     private val pad = StudyPadSynth(sr)
     private val chimes = WindChimesSynth(sr, rng)
@@ -266,6 +277,13 @@ class NatureAudioEngine {
     private val playground = PlaygroundSynth(sr, rng)
 
     fun reverbSend(id: String): Float = when (id) {
+      SoundCatalog.PINE_WIND -> 0.28f
+      SoundCatalog.CLASSIC_NOCTURNE -> 0.52f
+      SoundCatalog.CELTIC_LUTE -> 0.48f
+      SoundCatalog.VIOLIN -> 0.54f
+      SoundCatalog.HARP -> 0.60f
+      SoundCatalog.CELLO -> 0.48f
+      SoundCatalog.FLUTE -> 0.52f
       SoundCatalog.BIRDS -> 0.34f
       SoundCatalog.WATERFALL -> 0.10f
       SoundCatalog.PLAYGROUND -> 0.42f
@@ -283,6 +301,13 @@ class NatureAudioEngine {
     fun renderSample(id: String): Pair<Float, Float> {
       sampleIndex++
       return when (id) {
+        SoundCatalog.PINE_WIND -> pineWind.render()
+        SoundCatalog.CLASSIC_NOCTURNE -> classicNocturne.render()
+        SoundCatalog.CELTIC_LUTE -> celticLute.render()
+        SoundCatalog.VIOLIN -> violin.render()
+        SoundCatalog.HARP -> harp.render()
+        SoundCatalog.CELLO -> cello.render()
+        SoundCatalog.FLUTE -> flute.render()
         SoundCatalog.WAVES -> renderWaves()
         SoundCatalog.NIGHT_SEA -> renderNightSea()
         SoundCatalog.RAIN -> renderRain()
@@ -398,21 +423,31 @@ class NatureAudioEngine {
     }
 
     private fun renderWind(): Pair<Float, Float> {
-      windPhase += (2.0 * PI * 0.08) / sr
-      val g = 0.55f + 0.45f * sin(windPhase * 1.3).toFloat()
-      val l = windBpL.lowpass(pinkL.process(white()), 420f + 130f * sin(windPhase).toFloat(), 0.8f, sr) * 0.48f * g
-      val r = windBpR.lowpass(pinkR.process(white()), 480f + 140f * cos(windPhase * 0.85).toFloat(), 0.8f, sr) * 0.48f * g
-      return l to r
+      // Gentle countryside breeze swaying through tree branches (mid-high airy band, never oceanic low surf)
+      windPhase += (2.0 * PI * 0.19) / sr
+      windGust += (2.0 * PI * 0.068) / sr
+      val swellL = (0.54f + 0.26f * sin(windPhase).toFloat() + 0.20f * sin(windGust).toFloat()).coerceIn(0.22f, 1.0f)
+      val swellR = (0.54f + 0.26f * cos(windPhase * 0.87).toFloat() + 0.20f * sin(windGust + 1.3).toFloat()).coerceIn(0.22f, 1.0f)
+      val pL = pinkL.process(white())
+      val pR = pinkR.process(white())
+      val branchL = windBpL.bandpass(pL, 860f + 220f * sin(windGust).toFloat(), 0.58f, sr) * 0.34f
+      val branchR = windBpR.bandpass(pR, 940f + 240f * cos(windGust * 0.9).toFloat(), 0.58f, sr) * 0.34f
+      val twigAirL = windHighL.bandpass(pL, 2350f + 420f * sin(windPhase * 1.4).toFloat(), 0.88f, sr) * 0.22f
+      val twigAirR = windHighR.bandpass(pR, 2550f + 420f * cos(windPhase * 1.2).toFloat(), 0.88f, sr) * 0.22f
+      return ((branchL + twigAirL) * swellL) to ((branchR + twigAirR) * swellR)
     }
 
     private fun renderLeaves(): Pair<Float, Float> {
-      leavesPhase += (2.0 * PI * 0.14) / sr
-      val g = 0.65f + 0.35f * sin(leavesPhase).toFloat()
-      val nL = pinkL.process(white()) * 0.22f
-      val nR = pinkR.process(white()) * 0.22f
-      leavesLpL += (nL - leavesLpL) * 0.28f
-      leavesLpR += (nR - leavesLpR) * 0.26f
-      return (leavesLpL * g) to (leavesLpR * g)
+      // Crisp, soft swaying foliage rustle in a meadow/tree canopy
+      leavesPhase += (2.0 * PI * 0.29) / sr
+      leavesRustle += (2.0 * PI * 0.11) / sr
+      val gL = (0.50f + 0.30f * sin(leavesPhase).toFloat() + 0.20f * cos(leavesRustle).toFloat()).coerceIn(0.18f, 1.0f)
+      val gR = (0.50f + 0.30f * sin(leavesPhase + 1.1).toFloat() + 0.20f * sin(leavesRustle * 0.85).toFloat()).coerceIn(0.18f, 1.0f)
+      val nL = pinkL.process(white())
+      val nR = pinkR.process(white())
+      val fL = leavesBpL.bandpass(nL, 2850f + 560f * sin(leavesRustle).toFloat(), 0.65f, sr) * 0.36f
+      val fR = leavesBpR.bandpass(nR, 3150f + 580f * cos(leavesRustle * 1.1).toFloat(), 0.65f, sr) * 0.36f
+      return (fL * gL) to (fR * gR)
     }
 
     private fun renderFire(): Pair<Float, Float> {

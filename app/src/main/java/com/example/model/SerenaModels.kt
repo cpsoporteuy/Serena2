@@ -7,6 +7,7 @@ import java.util.UUID
 
 enum class SoundCategory(val id: String, val label: String) {
   ALL("all", "Todos"),
+  INSTRUMENTAL("instrumental", "Instrumentales"),
   ALEGRES("alegres", "Alegres"),
   ENMASCARAR("enmascarar", "Ruido y radio"),
   AGUA("agua", "Agua"),
@@ -16,6 +17,7 @@ enum class SoundCategory(val id: String, val label: String) {
 
 enum class SceneCategory(val id: String, val label: String) {
   ALL("all", "Todas"),
+  INSTRUMENTAL("instrumental", "Instrumentales"),
   ALEGRES("alegres", "Alegres"),
   COSTA("costa", "Costa"),
   CAMPO("campo", "Campo"),

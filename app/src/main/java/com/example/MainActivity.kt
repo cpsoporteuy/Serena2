@@ -26,10 +26,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -39,7 +42,10 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -49,6 +55,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -77,6 +84,7 @@ import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.SaveSceneDialog
 import com.example.ui.components.SerenaAtmosphere
 import com.example.ui.components.TimerBottomSheet
+import com.example.ui.screens.CustomizeSceneScreen
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.ScenesScreen
 import com.example.ui.screens.SettingsScreen
@@ -148,6 +156,8 @@ private fun SerenaAppRoot(
   val scenes by viewModel.scenes.collectAsStateWithLifecycle()
   val favorites by viewModel.favoriteScenes.collectAsStateWithLifecycle()
   val playback by viewModel.playback.collectAsStateWithLifecycle()
+  val mixerLayers by viewModel.mixerLayers.collectAsStateWithLifecycle()
+  val customizeState by viewModel.customizeState.collectAsStateWithLifecycle()
   val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
   val selectedSceneCategory by viewModel.selectedSceneCategory.collectAsStateWithLifecycle()
   val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
@@ -194,6 +204,11 @@ private fun SerenaAppRoot(
   ) { uri ->
     if (uri != null) viewModel.importBackupFromUri(uri)
   }
+  val exportSingleSceneLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json"),
+  ) { uri ->
+    if (uri != null) viewModel.exportCustomizeConfigToUri(uri)
+  }
 
   var askedNotificationOnce by remember { mutableStateOf(false) }
   LaunchedEffect(playback.isPlaying) {
@@ -216,6 +231,8 @@ private fun SerenaAppRoot(
 
   val customScenesCount = remember(scenes) { scenes.count { !it.isPreset } }
 
+  val showMiniPlayer = playback.hasActiveLayers && (currentTab != SerenaTab.SOUNDS || playback.isMixerMode)
+
   SerenaTheme(darkTheme = isDarkTheme) {
     SerenaAtmosphere {
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -229,23 +246,25 @@ private fun SerenaAppRoot(
               hostState = snackbarHostState,
               modifier = Modifier
                 .navigationBarsPadding()
-                .padding(bottom = if (playback.hasActiveLayers) 84.dp else 12.dp),
+                .padding(bottom = if (showMiniPlayer) 84.dp else 12.dp),
             )
           },
           bottomBar = {
             if (!useRail) {
               Column {
                 AnimatedVisibility(
-                  visible = playback.hasActiveLayers,
+                  visible = showMiniPlayer,
                   enter = slideInVertically { it } + fadeIn(),
                   exit = slideOutVertically { it } + fadeOut(),
                 ) {
                   MiniPlayerBar(
                     playback = playback,
-                    onTogglePlay = viewModel::togglePlayPause,
+                    onTogglePlay = if (playback.isMixerMode) viewModel::toggleMixerPlayPause else viewModel::togglePlayPause,
                     onMasterVolumeChange = viewModel::updateMasterVolume,
                     onOpenTimer = viewModel::openTimerSheet,
-                    onOpenMixer = { viewModel.selectTab(SerenaTab.SOUNDS) },
+                    onOpenMixer = {
+                      viewModel.selectTab(if (playback.isMixerMode) SerenaTab.SOUNDS else SerenaTab.SCENES)
+                    },
                     showMasterVolume = false,
                   )
                 }
@@ -343,10 +362,11 @@ private fun SerenaAppRoot(
                     )
                     SerenaTab.SOUNDS -> SoundsScreen(
                       selectedCategory = selectedCategory,
-                      playback = playback,
+                      mixerLayers = mixerLayers,
+                      isMixerPlaying = playback.isPlaying && playback.isMixerMode,
                       contentPadding = contentPadding,
                       onSelectCategory = viewModel::selectCategory,
-                      onTogglePlay = viewModel::togglePlayPause,
+                      onTogglePlay = viewModel::toggleMixerPlayPause,
                       onToggleSound = viewModel::toggleSoundLayer,
                       onVolumeChange = viewModel::setLayerVolume,
                       onSaveMix = { viewModel.openSaveMixDialog(null) },
@@ -395,13 +415,15 @@ private fun SerenaAppRoot(
                 }
               }
 
-              if (useRail && playback.hasActiveLayers) {
+              if (useRail && showMiniPlayer) {
                 MiniPlayerBar(
                   playback = playback,
-                  onTogglePlay = viewModel::togglePlayPause,
+                  onTogglePlay = if (playback.isMixerMode) viewModel::toggleMixerPlayPause else viewModel::togglePlayPause,
                   onMasterVolumeChange = viewModel::updateMasterVolume,
                   onOpenTimer = viewModel::openTimerSheet,
-                  onOpenMixer = { viewModel.selectTab(SerenaTab.SOUNDS) },
+                  onOpenMixer = {
+                    viewModel.selectTab(if (playback.isMixerMode) SerenaTab.SOUNDS else SerenaTab.SCENES)
+                  },
                   showMasterVolume = true,
                   modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -411,6 +433,60 @@ private fun SerenaAppRoot(
               }
             }
           }
+        }
+
+        // Always-visible global audio toggle pinned in the top-right corner
+        if (customizeState == null) {
+          Surface(
+            shape = CircleShape,
+            color = if (playback.globalAudioMuted) {
+              MaterialTheme.colorScheme.errorContainer
+            } else {
+              MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+            },
+            border = BorderStroke(
+              1.dp,
+              if (playback.globalAudioMuted) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+              else MaterialTheme.colorScheme.outline,
+            ),
+            shadowElevation = 3.dp,
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .statusBarsPadding()
+              .padding(top = 8.dp, end = 12.dp),
+          ) {
+            IconButton(
+              onClick = viewModel::toggleGlobalAudioMute,
+              modifier = Modifier.testTag("global_audio_toggle"),
+            ) {
+              Icon(
+                imageVector = if (playback.globalAudioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                contentDescription = stringResource(
+                  if (playback.globalAudioMuted) R.string.cd_global_audio_off else R.string.cd_global_audio_on
+                ),
+                tint = if (playback.globalAudioMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+        }
+
+        val activeEditor = customizeState
+        if (activeEditor != null) {
+          CustomizeSceneScreen(
+            editorState = activeEditor,
+            isPlaying = playback.isPlaying && !playback.globalAudioMuted,
+            globalAudioMuted = playback.globalAudioMuted,
+            onToggleGlobalAudioMute = viewModel::toggleGlobalAudioMute,
+            onBack = viewModel::closeCustomizeEditor,
+            onTogglePlay = viewModel::toggleCustomizePlayPause,
+            onLayerVolumeChange = viewModel::setCustomizeLayerVolume,
+            onToggleSound = viewModel::toggleCustomizeSound,
+            onSaveAsNew = viewModel::openSaveFromCustomizeEditor,
+            onExportConfig = {
+              val slug = activeEditor.baseScene.sceneKey.replace(Regex("[^a-zA-Z0-9_-]"), "-")
+              exportSingleSceneLauncher.launch("serena-$slug.json")
+            },
+          )
         }
 
         if (showTimerSheet) {
@@ -425,7 +501,10 @@ private fun SerenaAppRoot(
         if (saveDialog.isVisible) {
           SaveSceneDialog(
             editingScene = saveDialog.editingScene,
-            activeLayerCount = playback.activeLayers.size.coerceAtLeast(saveDialog.editingScene?.layers?.size ?: 0),
+            activeLayerCount = saveDialog.overrideLayers?.size
+              ?: saveDialog.editingScene?.layers?.size
+              ?: mixerLayers.size,
+            prefillName = saveDialog.prefillName,
             onSave = viewModel::saveScene,
             onDismiss = viewModel::closeSaveDialog,
           )

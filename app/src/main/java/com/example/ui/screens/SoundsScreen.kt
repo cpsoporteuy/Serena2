@@ -48,7 +48,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.audio.PlaybackState
 import com.example.model.NatureSound
 import com.example.model.SoundCatalog
 import com.example.model.SoundCategory
@@ -60,7 +59,8 @@ import kotlin.math.roundToInt
 @Composable
 fun SoundsScreen(
   selectedCategory: SoundCategory,
-  playback: PlaybackState,
+  mixerLayers: Map<String, Float>,
+  isMixerPlaying: Boolean,
   contentPadding: PaddingValues,
   onSelectCategory: (SoundCategory) -> Unit,
   onTogglePlay: () -> Unit,
@@ -73,7 +73,7 @@ fun SoundsScreen(
     if (selectedCategory == SoundCategory.ALL) SoundCatalog.allSounds
     else SoundCatalog.allSounds.filter { it.category == selectedCategory }
   }
-  val activeCount = playback.activeLayers.size
+  val activeCount = mixerLayers.size
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -91,9 +91,10 @@ fun SoundsScreen(
           text = "Mezclador de sonidos",
           style = MaterialTheme.typography.displayMedium,
           color = MaterialTheme.colorScheme.onBackground,
+          modifier = Modifier.padding(end = 52.dp),
         )
         Text(
-          text = "Activa tantos elementos como quieras y regula el volumen independiente de cada uno. Base actual: ${playback.activeSceneTitle} · $activeCount ${if (activeCount == 1) "activo" else "activos"}.",
+          text = "Activa y suma los sonidos que quieras en una mezcla independiente de las escenas ($activeCount ${if (activeCount == 1) "activo" else "activos"}). Al volver a Escenas esta mezcla se detiene.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -113,12 +114,12 @@ fun SoundsScreen(
             modifier = Modifier.testTag("mixer_play_button"),
           ) {
             Icon(
-              imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+              imageVector = if (isMixerPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
               contentDescription = null,
               modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text(if (playback.isPlaying) "Pausar" else "Escuchar mezcla")
+            Text(if (isMixerPlaying) "Pausar mezcla" else "Escuchar mezcla")
           }
 
           OutlinedButton(
@@ -163,7 +164,7 @@ fun SoundsScreen(
     }
 
     items(filteredSounds, key = { it.id }) { sound ->
-      val volume = playback.activeLayers[sound.id] ?: 0f
+      val volume = mixerLayers[sound.id] ?: 0f
       SoundLayerCard(
         sound = sound,
         volume = volume,

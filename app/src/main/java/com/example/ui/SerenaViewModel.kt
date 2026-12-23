@@ -37,6 +37,13 @@ enum class SerenaTab(val route: String) {
 data class SaveDialogState(
   val isVisible: Boolean = false,
   val editingScene: SleepScene? = null,
+  val prefillName: String? = null,
+  val overrideLayers: Map<String, Float>? = null,
+)
+
+data class CustomizeEditorState(
+  val baseScene: SleepScene,
+  val draftLayers: Map<String, Float>,
 )
 
 class SerenaViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,6 +59,14 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
 
   val settings: StateFlow<SerenaSettings> = settingsRepository.settings
   val playback: StateFlow<PlaybackState> = PlaybackController.state
+
+  private val _mixerLayers = MutableStateFlow<Map<String, Float>>(emptyMap())
+  val mixerLayers: StateFlow<Map<String, Float>> = _mixerLayers.asStateFlow()
+
+  private val _customizeState = MutableStateFlow<CustomizeEditorState?>(null)
+  val customizeState: StateFlow<CustomizeEditorState?> = _customizeState.asStateFlow()
+
+  private var rememberedScene: SleepScene? = null
 
   private val _currentTab = MutableStateFlow(SerenaTab.SCENES)
   val currentTab: StateFlow<SerenaTab> = _currentTab.asStateFlow()
@@ -93,8 +108,10 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
         val (lastKey, lastTitle, lastLayers) = settingsRepository.loadLastMix()
         if (lastLayers.isNotEmpty()) {
           val matching = loadedScenes.firstOrNull { it.sceneKey == lastKey }
+          rememberedScene = matching ?: loadedScenes.firstOrNull { it.sceneKey == "noctilucas" } ?: loadedScenes.firstOrNull()
           PlaybackController.updateState {
             it.copy(
+              isMixerMode = false,
               activeSceneId = matching?.id,
               activeSceneKey = lastKey ?: matching?.sceneKey ?: "noctilucas",
               activeSceneTitle = lastTitle.ifBlank { matching?.name ?: "Última mezcla" },
@@ -104,8 +121,10 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
           PlaybackController.syncEngine()
         } else if (loadedScenes.isNotEmpty()) {
           val first = loadedScenes.firstOrNull { it.sceneKey == "noctilucas" } ?: loadedScenes.first()
+          rememberedScene = first
           PlaybackController.updateState {
             it.copy(
+              isMixerMode = false,
               activeSceneId = first.id,
               activeSceneKey = first.sceneKey,
               activeSceneTitle = first.name,
@@ -126,7 +145,34 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun selectTab(tab: SerenaTab) {
+    if (tab == SerenaTab.SCENES && playback.value.isMixerMode) {
+      stopMixerAndRestoreScene()
+    }
     _currentTab.value = tab
+  }
+
+  private fun stopMixerAndRestoreScene() {
+    val fallbackScene = rememberedScene
+      ?: scenes.value.firstOrNull { it.sceneKey == "noctilucas" }
+      ?: scenes.value.firstOrNull()
+      ?: SoundCatalog.presetScenes.first()
+
+    PlaybackController.engine.pauseSoftly()
+    SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_STOP)
+    PlaybackController.updateState {
+      it.copy(
+        isPlaying = false,
+        isMixerMode = false,
+        activeSceneId = fallbackScene.id,
+        activeSceneKey = fallbackScene.sceneKey,
+        activeSceneTitle = fallbackScene.name,
+        activeLayers = fallbackScene.layers,
+        timerRemainingSeconds = 0L,
+        timerTotalSeconds = 0L,
+        timerEndAtElapsedMs = 0L,
+      )
+    }
+    PlaybackController.syncEngine()
   }
 
   fun selectSceneCategory(category: SceneCategory) {
@@ -146,8 +192,9 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun openSaveMixDialog(editing: SleepScene? = null) {
-    if (!playback.value.hasActiveLayers && editing == null) {
-      showMessage("Activa al menos un sonido para guardar tu escena.")
+    val hasLayers = if (editing != null) editing.layers.isNotEmpty() else _mixerLayers.value.isNotEmpty()
+    if (!hasLayers) {
+      showMessage("Activa al menos un sonido en el mezclador para guardar tu escena.")
       return
     }
     _saveDialog.value = SaveDialogState(isVisible = true, editingScene = editing)
@@ -168,12 +215,14 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
   private fun switchSceneByOffset(offset: Int) {
     val all = scenes.value
     if (all.isEmpty()) return
-    val currentKey = playback.value.activeSceneKey
+    val currentKey = rememberedScene?.sceneKey ?: playback.value.activeSceneKey
     val currentIdx = all.indexOfFirst { it.sceneKey == currentKey }
     val nextIdx = if (currentIdx == -1) 0 else (currentIdx + offset + all.size) % all.size
     val nextScene = all[nextIdx]
+    rememberedScene = nextScene
     PlaybackController.updateState {
       it.copy(
+        isMixerMode = false,
         activeSceneId = nextScene.id,
         activeSceneKey = nextScene.sceneKey,
         activeSceneTitle = nextScene.name,
@@ -184,17 +233,46 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
     PlaybackController.syncEngine()
   }
 
+  fun toggleGlobalAudioMute() {
+    val current = playback.value
+    if (!current.globalAudioMuted) {
+      PlaybackController.engine.pauseSoftly()
+      PlaybackController.updateState {
+        it.copy(
+          globalAudioMuted = true,
+          isPlaying = false,
+          timerEndAtElapsedMs = 0L,
+        )
+      }
+      SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_STOP)
+      showMessage("Audio general apagado. Toca una escena o sonido para reactivarlo.")
+    } else {
+      PlaybackController.updateState { it.copy(globalAudioMuted = false) }
+      if (current.hasActiveLayers) {
+        PlaybackController.syncEngine()
+        SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_START_PLAY)
+      }
+    }
+  }
+
   fun playScene(scene: SleepScene) {
     val current = playback.value
-    val isSamePlaying = current.isPlaying && current.activeSceneKey == scene.sceneKey && current.activeLayers == scene.layers
+    val isSamePlaying = !current.globalAudioMuted &&
+      !current.isMixerMode &&
+      current.isPlaying &&
+      current.activeSceneKey == scene.sceneKey &&
+      current.activeLayers == scene.layers
     if (isSamePlaying) {
       pausePlayback()
       return
     }
 
+    rememberedScene = scene
     val currentSettings = settings.value
     PlaybackController.updateState {
       it.copy(
+        globalAudioMuted = false,
+        isMixerMode = false,
         activeSceneId = scene.id,
         activeSceneKey = scene.sceneKey,
         activeSceneTitle = scene.name,
@@ -212,24 +290,150 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
     SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_START_PLAY)
   }
 
+  /**
+   * Opens the dedicated minimalist scene customization view to calibrate layers, add sounds,
+   * save under a new name, or export its JSON configuration.
+   */
   fun customizeScene(scene: SleepScene) {
+    rememberedScene = scene
+    val draft = LinkedHashMap(scene.layers)
+    _customizeState.value = CustomizeEditorState(baseScene = scene, draftLayers = draft)
     PlaybackController.updateState {
       it.copy(
+        globalAudioMuted = false,
+        isMixerMode = false,
         activeSceneId = scene.id,
         activeSceneKey = scene.sceneKey,
         activeSceneTitle = scene.name,
-        activeLayers = scene.layers,
+        activeLayers = draft,
       )
     }
-    settingsRepository.saveLastMix(scene.sceneKey, scene.name, scene.layers)
     PlaybackController.syncEngine()
-    _currentTab.value = SerenaTab.SOUNDS
+    if (draft.isNotEmpty()) {
+      SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_START_PLAY)
+    }
+  }
+
+  fun closeCustomizeEditor() {
+    _customizeState.value = null
+  }
+
+  fun setCustomizeLayerVolume(soundId: String, volume: Float) {
+    val state = _customizeState.value ?: return
+    val clamped = volume.coerceIn(0f, 1f)
+    val next = LinkedHashMap(state.draftLayers)
+    val adding = !next.containsKey(soundId) && clamped > 0.01f
+    if (clamped <= 0.01f) {
+      next.remove(soundId)
+    } else {
+      next[soundId] = clamped
+    }
+    _customizeState.value = state.copy(draftLayers = next)
+    PlaybackController.updateState {
+      it.copy(
+        globalAudioMuted = if (clamped > 0.01f) false else it.globalAudioMuted,
+        activeLayers = next,
+      )
+    }
+    if (adding || !playback.value.isPlaying && next.isNotEmpty()) {
+      PlaybackController.syncEngine()
+      SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_START_PLAY)
+    } else {
+      PlaybackController.engine.setLayerVolume(soundId, if (clamped <= 0.01f) 0f else clamped)
+      if (next.isEmpty()) {
+        PlaybackController.engine.pauseSoftly()
+        SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_PAUSE)
+      }
+    }
+  }
+
+  fun toggleCustomizeSound(soundId: String) {
+    val state = _customizeState.value ?: return
+    val next = LinkedHashMap(state.draftLayers)
+    val adding: Boolean
+    if (next.containsKey(soundId)) {
+      next.remove(soundId)
+      adding = false
+    } else {
+      next[soundId] = SoundCatalog.findById(soundId)?.defaultVolume ?: 0.45f
+      adding = true
+    }
+    _customizeState.value = state.copy(draftLayers = next)
+    PlaybackController.updateState {
+      it.copy(
+        globalAudioMuted = if (adding) false else it.globalAudioMuted,
+        activeLayers = next,
+      )
+    }
+    PlaybackController.syncEngine()
+    if (next.isEmpty()) {
+      PlaybackController.engine.pauseSoftly()
+      SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_PAUSE)
+    } else if (adding || !playback.value.isPlaying) {
+      SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_START_PLAY)
+    }
+  }
+
+  fun toggleCustomizePlayPause() {
+    val state = _customizeState.value ?: return
+    if (state.draftLayers.isEmpty()) return
+    if (playback.value.isPlaying) {
+      pausePlayback()
+    } else {
+      PlaybackController.updateState {
+        it.copy(globalAudioMuted = false, activeLayers = state.draftLayers)
+      }
+      PlaybackController.syncEngine()
+      SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_START_PLAY)
+    }
+  }
+
+  fun openSaveFromCustomizeEditor() {
+    val state = _customizeState.value ?: return
+    if (state.draftLayers.isEmpty()) {
+      showMessage("Agrega al menos un sonido para guardar la escena.")
+      return
+    }
+    _saveDialog.value = SaveDialogState(
+      isVisible = true,
+      editingScene = null,
+      prefillName = "${state.baseScene.name} (personalizada)",
+      overrideLayers = LinkedHashMap(state.draftLayers),
+    )
+  }
+
+  fun exportCustomizeConfigToUri(uri: Uri) {
+    val state = _customizeState.value ?: return
+    if (state.draftLayers.isEmpty()) {
+      showMessage("Agrega al menos un sonido antes de exportar.")
+      return
+    }
+    viewModelScope.launch {
+      val ok = withContext(Dispatchers.IO) {
+        runCatching {
+          val customScene = state.baseScene.copy(
+            id = 0L,
+            sceneKey = "custom-${state.baseScene.sceneKey}-${System.currentTimeMillis() % 100000}",
+            name = "${state.baseScene.name} (personalizada)",
+            category = SceneCategory.PERSONALIZADA,
+            layers = state.draftLayers,
+            isPreset = false,
+            isFavorite = true,
+          )
+          val json = BackupCodec.encode(listOf(customScene), customScene.sceneKey, settings.value)
+          appContext.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(json.toByteArray(Charsets.UTF_8))
+          } ?: error("No se pudo abrir el archivo")
+        }.isSuccess
+      }
+      showMessage(if (ok) "Configuración exportada correctamente." else "No se pudo exportar la configuración.")
+    }
   }
 
   fun togglePlayPause() {
     val current = playback.value
     if (!current.hasActiveLayers) {
-      val fallback = scenes.value.firstOrNull() ?: SoundCatalog.presetScenes.first()
+      val fallback = rememberedScene ?: scenes.value.firstOrNull() ?: SoundCatalog.presetScenes.first()
       playScene(fallback)
       return
     }
@@ -237,11 +441,23 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
       pausePlayback()
     } else {
       val currentSettings = settings.value
+      PlaybackController.updateState { it.copy(globalAudioMuted = false) }
       if (current.timerRemainingSeconds <= 0L && currentSettings.defaultTimerMinutes > 0) {
         PlaybackController.setTimerSeconds(currentSettings.defaultTimerMinutes * 60L)
       }
       PlaybackController.syncEngine()
       SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_START_PLAY)
+    }
+  }
+
+  fun toggleMixerPlayPause() {
+    val layers = _mixerLayers.value
+    if (layers.isEmpty()) return
+    val current = playback.value
+    if (current.isMixerMode && current.isPlaying) {
+      pausePlayback()
+    } else {
+      applyMixerLayers(layers, autoStartIfAdding = true)
     }
   }
 
@@ -258,62 +474,87 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun toggleSoundLayer(soundId: String) {
-    val current = playback.value
-    val nextLayers = LinkedHashMap(current.activeLayers)
+    val nextLayers = LinkedHashMap(_mixerLayers.value)
+    val adding: Boolean
     if (nextLayers.containsKey(soundId)) {
       nextLayers.remove(soundId)
+      adding = false
     } else {
       val defaultVol = SoundCatalog.findById(soundId)?.defaultVolume ?: 0.5f
       nextLayers[soundId] = defaultVol
+      adding = true
     }
-    applyMixerLayers(nextLayers, autoStartIfAdding = nextLayers.containsKey(soundId))
+    _mixerLayers.value = nextLayers
+    applyMixerLayers(nextLayers, autoStartIfAdding = adding)
   }
 
   /**
-   * Direct always-visible slider update: dragging from 0% activates the layer; dragging to 0% turns it off.
+   * Direct always-visible slider update in Sonidos: independent from active Scenes.
    */
   fun setLayerVolume(soundId: String, volume: Float) {
     val clamped = volume.coerceIn(0f, 1f)
-    val current = playback.value
-    val wasActive = current.activeLayers.containsKey(soundId)
-    val nextLayers = LinkedHashMap(current.activeLayers)
+    val prevMixer = _mixerLayers.value
+    val wasActiveInMixer = prevMixer.containsKey(soundId)
+    val nextLayers = LinkedHashMap(prevMixer)
     if (clamped <= 0.01f) {
-      if (!wasActive) return
+      if (!wasActiveInMixer) return
       nextLayers.remove(soundId)
+      _mixerLayers.value = nextLayers
       applyMixerLayers(nextLayers, autoStartIfAdding = false)
     } else {
       nextLayers[soundId] = clamped
-      if (!wasActive) {
+      _mixerLayers.value = nextLayers
+      if (!wasActiveInMixer || !playback.value.isMixerMode) {
         applyMixerLayers(nextLayers, autoStartIfAdding = true)
       } else {
-        PlaybackController.updateState { it.copy(activeLayers = nextLayers) }
+        val nextTitle = mixerTitleFor(nextLayers)
+        PlaybackController.updateState {
+          it.copy(
+            isMixerMode = true,
+            activeSceneId = null,
+            activeSceneKey = "mixer-libre",
+            activeSceneTitle = nextTitle,
+            activeLayers = nextLayers,
+          )
+        }
         PlaybackController.engine.setLayerVolume(soundId, clamped)
-        settingsRepository.saveLastMix(current.activeSceneKey, current.activeSceneTitle, nextLayers)
       }
     }
   }
 
+  private fun mixerTitleFor(layers: Map<String, Float>): String = when {
+    layers.isEmpty() -> "Mezcla de sonidos"
+    layers.size == 1 -> SoundCatalog.findById(layers.keys.first())?.name ?: "Mezcla libre"
+    else -> "Mezcla libre · ${layers.size} sonidos"
+  }
+
   private fun applyMixerLayers(nextLayers: Map<String, Float>, autoStartIfAdding: Boolean) {
     val current = playback.value
-    val nextTitle = when {
-      nextLayers.isEmpty() -> "Sin mezcla activa"
-      nextLayers.size == 1 -> SoundCatalog.findById(nextLayers.keys.first())?.name ?: "Mezcla propia"
-      current.activeSceneTitle.isBlank() || current.activeSceneTitle == "Sin mezcla activa" ->
-        "Mezcla · ${nextLayers.size} sonidos"
-      else -> current.activeSceneTitle
-    }
+    val nextTitle = mixerTitleFor(nextLayers)
     PlaybackController.updateState {
       it.copy(
-        activeLayers = nextLayers,
+        globalAudioMuted = if (nextLayers.isNotEmpty() && autoStartIfAdding) false else it.globalAudioMuted,
+        isMixerMode = nextLayers.isNotEmpty(),
+        activeSceneId = null,
+        activeSceneKey = "mixer-libre",
         activeSceneTitle = nextTitle,
+        activeLayers = nextLayers,
       )
     }
-    settingsRepository.saveLastMix(current.activeSceneKey, nextTitle, nextLayers)
     PlaybackController.syncEngine()
 
     if (nextLayers.isEmpty()) {
+      PlaybackController.updateState {
+        it.copy(
+          isPlaying = false,
+          isMixerMode = false,
+          timerRemainingSeconds = 0L,
+          timerTotalSeconds = 0L,
+          timerEndAtElapsedMs = 0L,
+        )
+      }
       SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_STOP)
-    } else if (!current.isPlaying && autoStartIfAdding) {
+    } else if ((!current.isPlaying || !current.isMixerMode) && autoStartIfAdding) {
       val currentSettings = settings.value
       if (current.timerRemainingSeconds <= 0L && currentSettings.defaultTimerMinutes > 0) {
         PlaybackController.setTimerSeconds(currentSettings.defaultTimerMinutes * 60L)
@@ -325,24 +566,34 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun clearActiveMix() {
-    PlaybackController.updateState {
-      it.copy(
-        activeSceneId = null,
-        activeSceneTitle = "Sin mezcla activa",
-        activeLayers = emptyMap(),
-        timerRemainingSeconds = 0L,
-        timerTotalSeconds = 0L,
-        timerEndAtElapsedMs = 0L,
-      )
+    _mixerLayers.value = emptyMap()
+    if (playback.value.isMixerMode) {
+      PlaybackController.engine.pauseSoftly()
+      PlaybackController.updateState {
+        it.copy(
+          isPlaying = false,
+          isMixerMode = false,
+          activeSceneId = null,
+          activeSceneTitle = "Sin mezcla activa",
+          activeLayers = emptyMap(),
+          timerRemainingSeconds = 0L,
+          timerTotalSeconds = 0L,
+          timerEndAtElapsedMs = 0L,
+        )
+      }
+      PlaybackController.syncEngine()
+      SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_STOP)
     }
-    settingsRepository.saveLastMix(null, "", emptyMap())
-    PlaybackController.syncEngine()
-    SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_STOP)
   }
 
   fun saveScene(name: String, subtitle: String, artworkKey: String, markFavorite: Boolean) {
-    val editing = _saveDialog.value.editingScene
-    val layers = playback.value.activeLayers.ifEmpty { editing?.layers ?: emptyMap() }
+    val dialog = _saveDialog.value
+    val editing = dialog.editingScene
+    val layers = when {
+      dialog.overrideLayers != null -> dialog.overrideLayers
+      editing != null -> if (playback.value.isMixerMode && _mixerLayers.value.isNotEmpty()) _mixerLayers.value else editing.layers
+      else -> _mixerLayers.value
+    }
     val safeName = name.trim().ifBlank { "Mi calma" }
     val safeSubtitle = subtitle.trim().ifBlank { "Mezcla personalizada" }
 
@@ -356,9 +607,7 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
           isFavorite = markFavorite,
         )
         sceneRepository.updateScene(updated)
-        PlaybackController.updateState {
-          it.copy(activeSceneId = updated.id, activeSceneKey = updated.sceneKey, activeSceneTitle = updated.name)
-        }
+        rememberedScene = updated
         settingsRepository.saveLastMix(updated.sceneKey, safeName, layers)
         showMessage("Escena actualizada: $safeName")
       } else {
@@ -369,11 +618,9 @@ class SerenaViewModel(application: Application) : AndroidViewModel(application) 
           layers = layers,
           isFavorite = markFavorite,
         )
-        PlaybackController.updateState {
-          it.copy(activeSceneId = saved.id, activeSceneKey = saved.sceneKey, activeSceneTitle = saved.name)
-        }
+        rememberedScene = saved
         settingsRepository.saveLastMix(saved.sceneKey, safeName, layers)
-        showMessage("Tu escena \"$safeName\" se guardó en Escenas y Favoritos.")
+        showMessage("Tu escena \"$safeName\" se guardó en Escenas.")
       }
       SerenaAudioService.sendAction(appContext, SerenaAudioService.ACTION_REFRESH_NOTIFICATION)
       closeSaveDialog()

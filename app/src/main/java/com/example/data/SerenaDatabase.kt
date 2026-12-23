@@ -198,7 +198,14 @@ class SceneRepository(private val sceneDao: SceneDao) {
         }
       }
 
-      val existingKeys = grouped.keys
+      val existingByKey = grouped.mapValues { it.value.first() }
+      val presetKeys = SoundCatalog.presetScenes.map { it.sceneKey }.toSet()
+      // Remove retired built-in presets while preserving all user-created custom scenes
+      existingByKey.values
+        .filter { it.isPreset && it.sceneKey !in presetKeys }
+        .forEach { retired -> sceneDao.deleteById(retired.id) }
+
+      val existingKeys = existingByKey.keys
       val missing = SoundCatalog.presetScenes.filter { it.sceneKey !in existingKeys }
       if (missing.isNotEmpty()) {
         val baseTime = System.currentTimeMillis()
@@ -207,6 +214,33 @@ class SceneRepository(private val sceneDao: SceneDao) {
             SceneEntity.fromDomain(scene.copy(createdAt = baseTime - idx * 1000L))
           }
         )
+      }
+      // Keep built-in preset copy, categories, and layers synced when updated in catalog (preserves isFavorite)
+      SoundCatalog.presetScenes.forEach { preset ->
+        val current = existingByKey[preset.sceneKey]
+        val encodedLayers = LayerCodec.encode(preset.layers)
+        if (
+          current != null &&
+          current.isPreset &&
+          (current.categoryId != preset.category.id ||
+            current.description != preset.description ||
+            current.subtitle != preset.subtitle ||
+            current.name != preset.name ||
+            current.artworkKey != preset.artworkKey ||
+            (current.sceneKey == "bosque-nocturno" && current.layersEncoded != encodedLayers) ||
+            (current.sceneKey == "atardecer-campo" && current.layersEncoded != encodedLayers))
+        ) {
+          sceneDao.updateScene(
+            current.copy(
+              name = preset.name,
+              subtitle = preset.subtitle,
+              description = preset.description,
+              categoryId = preset.category.id,
+              artworkKey = preset.artworkKey,
+              layersEncoded = if (current.sceneKey == "bosque-nocturno" || current.sceneKey == "atardecer-campo") encodedLayers else current.layersEncoded,
+            )
+          )
+        }
       }
     }
   }

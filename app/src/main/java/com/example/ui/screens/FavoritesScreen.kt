@@ -59,6 +59,7 @@ fun FavoritesScreen(
           text = "Favoritos",
           style = MaterialTheme.typography.displayMedium,
           color = MaterialTheme.colorScheme.onBackground,
+          modifier = Modifier.padding(end = 52.dp),
         )
         Text(
           text = "Acceso rápido a tus escenas nocturnas preferidas y a tus mezclas personalizadas.",

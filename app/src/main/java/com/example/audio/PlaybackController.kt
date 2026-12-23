@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.update
 
 data class PlaybackState(
   val isPlaying: Boolean = false,
+  val globalAudioMuted: Boolean = false,
+  val isMixerMode: Boolean = false,
   val activeSceneId: Long? = null,
   val activeSceneKey: String = "noctilucas",
   val activeSceneTitle: String = "Sin mezcla activa",

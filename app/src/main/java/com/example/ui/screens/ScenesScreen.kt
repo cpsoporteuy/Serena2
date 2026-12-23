@@ -49,9 +49,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.audio.PlaybackState
 import com.example.model.SceneCategory
@@ -93,17 +99,52 @@ fun ScenesScreen(
     ),
     verticalArrangement = Arrangement.spacedBy(20.dp),
   ) {
-    // Top Brand + Primary Timer Action
+    // Top Brand + Primary Timer Action (right edge reserved for persistent Global Audio button)
     item {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(end = 52.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        val greeting = buildAnnotatedString {
+          withStyle(
+            SpanStyle(
+              fontStyle = FontStyle.Italic,
+              fontWeight = FontWeight.Normal,
+              fontSize = 16.sp,
+            )
+          ) {
+            append("Ten una noche ")
+          }
+          withStyle(
+            SpanStyle(
+              fontStyle = FontStyle.Normal,
+              fontWeight = FontWeight.Bold,
+              fontSize = 28.sp,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          ) {
+            append("Serena")
+          }
+          withStyle(
+            SpanStyle(
+              fontStyle = FontStyle.Italic,
+              fontWeight = FontWeight.Normal,
+              fontSize = 16.sp,
+            )
+          ) {
+            append("...")
+          }
+        }
         Text(
-          text = stringResource(R.string.app_name),
+          text = greeting,
           style = MaterialTheme.typography.displayMedium,
           color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f).padding(end = 8.dp),
         )
 
         Surface(
@@ -114,7 +155,7 @@ fun ScenesScreen(
             .testTag("scenes_timer_pill"),
         ) {
           Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
@@ -125,7 +166,7 @@ fun ScenesScreen(
               modifier = Modifier.size(16.dp),
             )
             Text(
-              text = if (playback.isTimerRunning) formatTimer(playback.timerRemainingSeconds) else "Temporizador",
+              text = if (playback.isTimerRunning) formatTimer(playback.timerRemainingSeconds) else "Tiempo",
               style = if (playback.isTimerRunning) SerenaMonoStyle else MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onPrimary,
             )

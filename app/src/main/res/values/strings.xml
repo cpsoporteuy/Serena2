@@ -23,4 +23,11 @@
     <string name="cd_edit_scene">Personalizar escena en el mezclador</string>
     <string name="cd_close">Cerrar</string>
     <string name="cd_mute_toggle">Silenciar o activar volumen maestro</string>
+    <string name="cd_global_audio_on">Apagar audio general de Serena</string>
+    <string name="cd_global_audio_off">Audio general apagado. Toca una escena o sonido para reactivar</string>
+    <string name="cd_back">Volver</string>
+    <string name="cd_export_scene">Exportar configuración de escena</string>
+    <string name="cd_remove_sound">Quitar sonido de la mezcla</string>
+    <string name="author_email">cpsoporteuy@gmail.com</string>
+    <string name="privacy_policy_url">https://cpsoporteuy.github.io/apps/</string>
 </resources>
